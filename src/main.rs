@@ -7,6 +7,7 @@
 mod common;
 mod engine;
 mod gdip;
+mod pairs;
 mod ui;
 mod wallpaper;
 

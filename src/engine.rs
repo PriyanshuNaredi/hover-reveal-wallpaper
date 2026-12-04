@@ -7,6 +7,12 @@ const LERP_60: f32 = 0.13; // cursor smoothing per frame at 60 Hz (same as the w
 const EMPTY: (i32, i32) = (i32::MAX, i32::MIN);
 const BAND: i32 = 32; // rows per present call
 
+struct Fade {
+    rest: Vec<u32>,
+    reveal: Vec<u32>,
+    left: u32, // frames remaining, including the current one
+}
+
 pub struct Engine {
     pub w: i32,
     pub h: i32,
@@ -35,6 +41,8 @@ pub struct Engine {
     dirty: [i32; 4],
     last: Instant,
     settled: bool,
+    full: bool, // next render rewrites every pixel
+    fade: Option<Fade>,
     /// Rects (x, y, w, h) changed by the last `step`; present them with `present`.
     pub out: Vec<[i32; 4]>,
 }
@@ -103,6 +111,8 @@ impl Engine {
             dirty: [0; 4],
             last: Instant::now(),
             settled: true,
+            full: false,
+            fade: None,
             out: Vec::with_capacity(8),
         };
         e.reset();
@@ -126,6 +136,45 @@ impl Engine {
         self.have = false;
         self.settled = true;
         self.dirty = [0; 4];
+        self.fade = None;
+    }
+
+    /// Start a linear crossfade to new layers over `frames` calls of `fade_step` (same size buffers).
+    pub fn begin_fade(&mut self, rest: Vec<u32>, reveal: Vec<u32>, frames: u32) {
+        self.fade = Some(Fade { rest, reveal, left: frames.max(2) });
+    }
+
+    pub fn fading(&self) -> bool {
+        self.fade.is_some()
+    }
+
+    /// One crossfade frame; fills `out` with the rects to present. Returns true while more frames remain.
+    pub unsafe fn fade_step(&mut self) -> bool {
+        self.out.clear();
+        let Some(f) = self.fade.as_mut() else { return false };
+        if f.left <= 1 {
+            let f = self.fade.take().unwrap();
+            self.rest = f.rest;
+            self.reveal = f.reveal;
+        } else {
+            // each step moves 1/left of the remaining distance, which ends exactly on the target
+            let m = 255 / f.left;
+            for (d, s) in self.rest.iter_mut().zip(&f.rest) {
+                *d = mix(*d, *s, m);
+            }
+            for (d, s) in self.reveal.iter_mut().zip(&f.reveal) {
+                *d = mix(*d, *s, m);
+            }
+            f.left -= 1;
+        }
+        if self.trail.is_empty() {
+            ptr::copy_nonoverlapping(self.rest.as_ptr(), self.bits, self.rest.len());
+            self.out.push([0, 0, self.w, self.h]);
+        } else {
+            self.full = true;
+            self.render();
+        }
+        self.fade.is_some()
     }
 
     pub unsafe fn present(&self, dst: HDC, ox: i32, oy: i32, r: [i32; 4]) {
@@ -192,8 +241,15 @@ impl Engine {
             (b[2].ceil() as i32).clamp(0, w),
             ((b[3].ceil() as i32) + 2).clamp(0, h),
         ];
+        let full = mem::take(&mut self.full);
         let o = self.dirty;
-        let (y_lo, y_hi) = if o[3] > o[1] { (nb[1].min(o[1]), nb[3].max(o[3])) } else { (nb[1], nb[3]) };
+        let (y_lo, y_hi) = if full {
+            (0, h)
+        } else if o[3] > o[1] {
+            (nb[1].min(o[1]), nb[3].max(o[3]))
+        } else {
+            (nb[1], nb[3])
+        };
         self.dirty = nb;
         if y_hi <= y_lo {
             return;
@@ -237,6 +293,9 @@ impl Engine {
             for g in [gnew, disc_span(self.pgl.0, self.pgl.1, y, w)].into_iter().flatten() {
                 x0 = x0.min(g.0);
                 x1 = x1.max(g.1);
+            }
+            if full {
+                (x0, x1) = (0, w);
             }
             if x0 >= x1 {
                 continue;
