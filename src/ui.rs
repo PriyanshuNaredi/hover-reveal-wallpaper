@@ -14,6 +14,11 @@ use windows_sys::Win32::{
     UI::{Controls::Dialogs::*, Controls::*, Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
 };
 
+const BG: u32 = 0x00F8F4F3; // COLORREF (BGR) for #F3F4F8
+const ACCENT: u32 = 0x00DB5B3B; // #3B5BDB
+const ACCENT_DOWN: u32 = 0x00B8402B;
+static mut BG_BRUSH: HBRUSH = ptr::null_mut();
+
 const TIMER: usize = 1;
 const IDLE_MS: u32 = 100;
 const FAST_MS: u32 = 33;
@@ -487,6 +492,29 @@ unsafe extern "system" fn wndproc(hwnd: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
             EndPaint(hwnd, &ps);
             0
         }
+        // Labels and check boxes sit on the window background, not the default grey.
+        (WM_CTLCOLORSTATIC, _) => {
+            SetBkColor(wp as HDC, BG);
+            BG_BRUSH as LRESULT
+        }
+        (WM_DRAWITEM, _) => {
+            let d = &*(lp as *const DRAWITEMSTRUCT);
+            let b = CreateSolidBrush(if d.itemState & ODS_SELECTED != 0 { ACCENT_DOWN } else { ACCENT });
+            let pen = CreatePen(PS_NULL, 0, 0);
+            let (op, ob) = (SelectObject(d.hDC, pen), SelectObject(d.hDC, b));
+            FillRect(d.hDC, &d.rcItem, BG_BRUSH);
+            RoundRect(d.hDC, d.rcItem.left, d.rcItem.top, d.rcItem.right + 1, d.rcItem.bottom + 1, 10, 10);
+            SelectObject(d.hDC, op);
+            SelectObject(d.hDC, ob);
+            DeleteObject(pen);
+            DeleteObject(b);
+            SetBkMode(d.hDC, TRANSPARENT as i32);
+            SetTextColor(d.hDC, 0x00FFFFFF);
+            let mut r = d.rcItem;
+            let t = wide("Apply wallpaper");
+            DrawTextW(d.hDC, t.as_ptr(), -1, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            1
+        }
         (WM_COMMAND, Some(g)) => {
             let (id, code) = (wp & 0xFFFF, (wp >> 16) & 0xFFFF);
             match id {
@@ -524,6 +552,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
 pub fn run() {
     unsafe {
         InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: mem::size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_BAR_CLASSES });
+        BG_BRUSH = CreateSolidBrush(BG);
         let cls = wide("OnePieceWallpaperApp");
         let hinst = GetModuleHandleW(ptr::null());
         let wc = WNDCLASSW {
@@ -531,7 +560,8 @@ pub fn run() {
             lpfnWndProc: Some(wndproc),
             hInstance: hinst,
             hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW),
-            hbrBackground: (COLOR_BTNFACE + 1) as HBRUSH,
+            hIcon: LoadIconW(hinst, 1 as *const u16),
+            hbrBackground: BG_BRUSH,
             lpszClassName: cls.as_ptr(),
             ..mem::zeroed()
         };
@@ -592,7 +622,7 @@ pub fn run() {
         let fade = ctl(hwnd, "BUTTON", "Crossfade", chk, 231, [250, 626, 110, 24], &sc);
         let hotkey = ctl(hwnd, "BUTTON", "Hotkey Ctrl+Alt+N = next pair", chk, 232, [370, 626, 250, 24], &sc);
         let status = ctl(hwnd, "STATIC", "", 0, 0, [20, 666, 330, 22], &sc);
-        ctl(hwnd, "BUTTON", "Apply wallpaper", push, ID_APPLY, [640, 658, 150, 34], &sc);
+        ctl(hwnd, "BUTTON", "Apply wallpaper", BS_OWNERDRAW as u32 | tab, ID_APPLY, [640, 658, 150, 34], &sc);
         let remove_btn = ctl(hwnd, "BUTTON", "Remove", push, ID_REMOVE, [800, 658, 90, 34], &sc);
 
         let mut ncm: NONCLIENTMETRICSW = mem::zeroed();

@@ -415,24 +415,6 @@ pub fn stop() {
     }
 }
 
-/// 32x32 gold disc with a dark ring, drawn in code so no icon resource is needed.
-unsafe fn make_icon() -> HICON {
-    let mut px = [0u32; 32 * 32];
-    for y in 0..32 {
-        for x in 0..32 {
-            let d = (((x as f32 - 15.5).powi(2) + (y as f32 - 15.5).powi(2)) as f32).sqrt();
-            px[y * 32 + x] = if d < 11.0 { 0xFFF4C430 } else if d < 14.5 { 0xFF1A1A2E } else { 0 };
-        }
-    }
-    let color = CreateBitmap(32, 32, 1, 32, px.as_ptr() as *const _);
-    let mask = CreateBitmap(32, 32, 1, 1, ptr::null());
-    let ii = ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color };
-    let icon = CreateIconIndirect(&ii);
-    DeleteObject(color);
-    DeleteObject(mask);
-    icon
-}
-
 pub fn run() {
     unsafe {
         let _mtx = CreateMutexW(ptr::null(), 0, wide("Local\\OnePieceWallpaper").as_ptr());
@@ -461,7 +443,7 @@ pub fn run() {
             cur: String::new(),
             fast: false,
             rng: seed,
-            icon: make_icon(),
+            icon: LoadIconW(GetModuleHandleW(ptr::null()), 1 as *const u16), // app.rc resource 1
             taskbar_msg: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
         };
 
